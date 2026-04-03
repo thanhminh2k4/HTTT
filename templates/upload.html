@@ -1,0 +1,17 @@
+<div class="container mt-5">
+    <div class="card shadow-lg border-0">
+        <div class="card-header bg-primary text-white">
+            <h4 class="mb-0">Tải lên dữ liệu quan trắc (CSV)</h4>
+        </div>
+        <div class="card-body p-4">
+            <form method="post" enctype="multipart/form-data">
+                {% csrf_token %}
+                <div class="mb-3">
+                    <label class="form-label">Chọn file dữ liệu của bạn</label>
+                    <input type="file" name="csv_file" class="form-control" accept=".csv">
+                </div>
+                <button type="submit" class="btn btn-success w-100">Tiến hành phân tích & Cập nhật Bản đồ</button>
+            </form>
+        </div>
+    </div>
+</div>

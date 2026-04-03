@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Giám sát Nước mặt TP.HCM</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #f4f7fa; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; overflow-x: hidden; }
+        .dashboard-title { color: #1e2b3c; letter-spacing: 0.5px; font-weight: 800; font-size: 1.4rem; }
+        .toolbar-card { background: #ffffff; border-radius: 10px; border: 1px solid #e2e8f0; }
+        .stat-card { border: 1px solid #e2e8f0; border-radius: 10px; transition: transform 0.2s; }
+        .stat-card:hover { transform: translateY(-2px); box-shadow: 0 .25rem .5rem rgba(0,0,0,.08)!important; }
+        .main-workspace { height: calc(100vh - 165px); min-height: 450px; }
+        #map { height: 100%; border-radius: 10px; z-index: 1; border: 1px solid #e2e8f0; }
+        .list-group-scroll::-webkit-scrollbar { width: 4px; }
+        .list-group-scroll::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 4px; }
+        .btn-custom { font-weight: 600; border-radius: 6px; }
+    </style>
+</head>
+<body>
+    <div class="container-fluid py-3 px-lg-4">
+        <h4 class="text-center mb-3 dashboard-title">
+            <i class="bi bi-droplet-half text-primary"></i> HỆ THỐNG GIÁM SÁT CHẤT LƯỢNG NƯỚC MẶT TP.HCM
+        </h4>
+        
+        {% if messages %}
+            {% for message in messages %}
+                <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}success{% endif %} alert-dismissible fade show shadow-sm rounded-3 py-1 mb-2" role="alert">
+                    <span class="fs-6">{{ message }}</span>
+                    <button type="button" class="btn-close pb-1" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            {% endfor %}
+        {% endif %}
+
+        <div class="row mb-3 g-2">
+            <div class="col-lg-7">
+                <div class="toolbar-card shadow-sm p-2 h-100 d-flex flex-wrap align-items-center justify-content-between">
+                    <form method="POST" action="/upload/" enctype="multipart/form-data" class="d-flex align-items-center gap-2 mb-0">
+                        {% csrf_token %}
+                        <label class="text-secondary mb-0 fw-bold text-nowrap" style="font-size: 0.9rem;">Dữ liệu (CSV):</label>
+                        <input type="file" name="csv_file" class="form-control form-control-sm w-auto bg-light" accept=".csv" required>
+                        <button type="submit" class="btn btn-outline-secondary btn-sm btn-custom px-3">📍 Tải lên</button>
+                    </form>
+                    
+                    <form method="POST" action="/calculate/" class="mb-0 d-flex align-items-center">
+                        {% csrf_token %}
+                        {% if current_file %}
+                            <span class="badge bg-light text-dark border border-secondary me-2 px-2 py-1 fw-medium">
+                                📄 Đang xử lý: <span class="text-primary">{{ current_file }}</span>
+                            </span>
+                        {% endif %}
+                        <button type="submit" class="btn btn-primary btn-sm btn-custom px-4 shadow-sm">⚙️ Tính WQI</button>
+                    </form>
+                </div>
+            </div>
+            
+            <div class="col-lg-5 d-flex gap-2">
+                <div class="card stat-card bg-white p-2 text-center w-50 shadow-sm d-flex flex-column justify-content-center">
+                    <p class="text-muted fw-bold mb-0" style="font-size: 0.75rem;">TỔNG SỐ TRẠM</p>
+                    <h3 id="total-stations" class="fw-bold text-dark mb-0">0</h3>
+                </div>
+                <div class="card stat-card p-2 text-center w-50 shadow-sm d-flex flex-column justify-content-center" style="background-color: #fff9f9; border-color: #ffcccc;">
+                    <p class="text-danger fw-bold mb-0" style="font-size: 0.75rem;">Ô NHIỄM NẶNG</p>
+                    <h3 id="polluted-count" class="fw-bold text-danger mb-0">0</h3>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-2 main-workspace">
+            <div class="col-lg-7 h-100">
+                <div class="card shadow-sm border-0 bg-white rounded-3 p-1 h-100">
+                    <div id="map"></div>
+                </div>
+            </div>
+            
+            <div class="col-lg-5 h-100 d-flex flex-column gap-2">
+                <div class="card shadow-sm border-0 p-2 bg-white rounded-3" style="flex: 1.3; min-height: 0;">
+                    <canvas id="qualityChart"></canvas>
+                </div>
+                
+                <div class="row g-2" style="flex: 1; min-height: 0;">
+                    <div class="col-6 h-100">
+                        <div class="card shadow-sm border-0 p-2 bg-white rounded-3 h-100 d-flex flex-column">
+                            <h6 class="text-center text-muted mb-1 fw-bold" style="font-size: 0.75rem;">TỶ LỆ CHẤT LƯỢNG NƯỚC</h6>
+                            <div class="flex-grow-1 position-relative">
+                                <canvas id="doughnutChart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="col-6 h-100">
+                        <div class="card shadow-sm border-0 bg-white rounded-3 h-100 d-flex flex-column overflow-hidden">
+                            <div class="bg-danger text-white text-center py-1 fw-bold" style="font-size: 0.75rem;">
+                                🚨 TOP 5 Ô NHIỄM NHẤT
+                            </div>
+                            <ul id="top-alerts" class="list-group list-group-flush list-group-scroll overflow-auto flex-grow-1" style="font-size: 0.85rem;">
+                                <li class="list-group-item text-center text-muted mt-3" style="border:none;">Đang chờ dữ liệu...</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    
+    <script>
+        var map = L.map('map').setView([10.8231, 106.6297], 10);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+        var markersLayer = L.layerGroup().addTo(map);
+        var wqiChart = null;
+        var pieChart = null;
+
+        function getColor(wqi) {
+            if (wqi === null) return "#95a5a6";
+            if (wqi >= 90) return "#2ecc71"; 
+            if (wqi >= 70) return "#f1c40f"; 
+            if (wqi >= 50) return "#e67e22"; 
+            return "#e74c3c";               
+        }
+
+        function loadMapAndChartData() {
+            fetch('/api/diem-quan-trac/')
+                .then(res => res.json())
+                .then(data => {
+                    let totalStations = data.features ? data.features.length : 0;
+                    document.getElementById('total-stations').innerText = totalStations;
+
+                    markersLayer.clearLayers();
+                    let pollutedCount = 0;
+                    let lineCoords = [];
+
+                    L.geoJSON(data, {
+                        pointToLayer: function(feature, latlng) {
+                            var wqi = feature.properties.wqi;
+                            if (wqi !== null) {
+                                lineCoords.push([latlng.lat, latlng.lng, wqi]);
+                                if (wqi < 50) pollutedCount++;
+                            }
+                            return L.circleMarker(latlng, {
+                                radius: 6, fillColor: getColor(wqi), color: "#fff",
+                                weight: 1.5, opacity: 1, fillOpacity: 1
+                            });
+                        },
+                        onEachFeature: function(feature, layer) {
+                            layer.bindPopup(`
+                                <div class="text-center mb-1"><strong>Trạm: ${feature.properties.ma_tram}</strong></div>
+                                <table class="table table-sm mb-0">
+                                    <tr><td>WQI</td><td><b>${feature.properties.wqi || '---'}</b></td></tr>
+                                    <tr><td>Đánh giá</td><td><b style="color:${getColor(feature.properties.wqi)}">${feature.properties.muc_do || 'Chưa tính'}</b></td></tr>
+                                </table>`);
+                        }
+                    }).addTo(markersLayer);
+
+                    if (lineCoords.length > 1) {
+                        for (let i = 0; i < lineCoords.length - 1; i++) {
+                            let start = lineCoords[i];
+                            let end = lineCoords[i+1];
+                            let avgWqi = (start[2] + end[2]) / 2;
+                            L.polyline([[start[0], start[1]], [end[0], end[1]]], {
+                                color: getColor(avgWqi), weight: 5, opacity: 0.8
+                            }).addTo(markersLayer);
+                        }
+                    }
+
+                    document.getElementById('polluted-count').innerText = pollutedCount;
+                    if (markersLayer.getLayers().length > 0) map.fitBounds(markersLayer.getBounds(), {padding: [30, 30]});
+
+                    updateDashboards(data);
+                })
+                .catch(err => {
+                    // TIÊU DIỆT ALERT: Chỉ in ra console để sếp kiểm tra nếu cần, giao diện vẫn đẹp!
+                    console.log("Hệ thống đang chờ nạp dữ liệu...", err);
+                    document.getElementById('total-stations').innerText = "0";
+                });
+        }
+
+        function updateDashboards(data) {
+            var tramLabels = data.features.map(f => f.properties.ma_tram);
+            var wqiValues = data.features.map(f => f.properties.wqi || 0);
+            var chartColors = wqiValues.map(wqi => getColor(wqi === 0 ? null : wqi));
+
+            var ctxBar = document.getElementById('qualityChart').getContext('2d');
+            if (wqiChart) wqiChart.destroy();
+            wqiChart = new Chart(ctxBar, {
+                type: 'bar',
+                data: {
+                    labels: tramLabels,
+                    datasets: [{ label: 'Chỉ số WQI', data: wqiValues, backgroundColor: chartColors, borderRadius: 4 }]
+                },
+                options: { 
+                    responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { display: false }, title: { display: true, text: 'BIỂU ĐỒ BIẾN ĐỘNG WQI THEO TRẠM', font: { size: 12 } } },
+                    scales: { y: { beginAtZero: true, max: 100 } }
+                }
+            });
+
+            let counts = { sach: 0, tot: 0, tb: 0, xau: 0 };
+            data.features.forEach(f => {
+                let w = f.properties.wqi;
+                if (w !== null) {
+                    if (w >= 90) counts.sach++;
+                    else if (w >= 70) counts.tot++;
+                    else if (w >= 50) counts.tb++;
+                    else counts.xau++;
+                }
+            });
+
+            var ctxPie = document.getElementById('doughnutChart').getContext('2d');
+            if (pieChart) pieChart.destroy();
+            pieChart = new Chart(ctxPie, {
+                type: 'doughnut',
+                data: {
+                    labels: ['Sạch (>90)', 'Tốt (70-90)', 'T.Bình (50-70)', 'Ô nhiễm (<50)'],
+                    datasets: [{
+                        data: [counts.sach, counts.tot, counts.tb, counts.xau],
+                        backgroundColor: ['#2ecc71', '#f1c40f', '#e67e22', '#e74c3c'],
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true, maintainAspectRatio: false, cutout: '55%',
+                    plugins: { legend: { position: 'right', labels: { boxWidth: 10, font: { size: 9 } } } }
+                }
+            });
+
+            let sortedStations = data.features
+                .filter(f => f.properties.wqi !== null)
+                .sort((a, b) => a.properties.wqi - b.properties.wqi) 
+                .slice(0, 5); 
+
+            let listHtml = '';
+            if (sortedStations.length === 0) {
+                listHtml = '<li class="list-group-item text-center text-muted mt-3" style="border:none;">Đang chờ dữ liệu...</li>';
+            } else {
+                sortedStations.forEach((f, index) => {
+                    let w = f.properties.wqi;
+                    let badgeColor = w < 50 ? 'bg-danger' : (w < 70 ? 'bg-warning text-dark' : 'bg-success');
+                    listHtml += `
+                        <li class="list-group-item d-flex justify-content-between align-items-center px-2 py-2" style="border-bottom: 1px solid #f1f5f9;">
+                            <span><b>#${index + 1}</b> ${f.properties.ma_tram}</span>
+                            <span class="badge ${badgeColor} rounded-pill shadow-sm">WQI: ${w}</span>
+                        </li>`;
+                });
+            }
+            document.getElementById('top-alerts').innerHTML = listHtml;
+        }
+
+        loadMapAndChartData();
+    </script>
+</body>
+</html>
